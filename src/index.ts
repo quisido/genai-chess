@@ -1,12 +1,14 @@
 /// <reference types="bun-types" />
 /* eslint-disable no-await-in-loop, no-console */
-import { Chess, type Color } from 'chess.js';
+import { Chess, Move, type Color } from 'chess.js';
 import { type AbortableAsyncIterator, type ChatResponse, Ollama } from 'ollama';
 import createMessage from './create-message.js';
 import { COLORS, MODELS, THINKING } from './constants.js';
 
 const NANOSECONDS_PER_SECOND: number = 1_000_000_000;
 const THINKING_SAMPLE_RATE: number = 0.05;
+
+const toSan = ({ san }: Move): string => san;
 
 const chess = new Chess();
 const ollama = new Ollama();
@@ -29,12 +31,12 @@ while (!chess.isGameOver()) {
     {
       format: {
         properties: {
-          move: {
-            enum: chess.moves(),
+          san: {
+            enum: chess.moves({ verbose: true }).map(toSan),
             type: 'string',
           },
         },
-        required: ['move'],
+        required: ['san'],
         type: 'object',
       },
       messages: [
@@ -53,20 +55,22 @@ while (!chess.isGameOver()) {
     },
   );
 
-  let move: string = '';
+  let response: string = '';
+  let sampleSize = 1;
   for await (const {
     done,
     message,
     total_duration: totalDuration,
   } of chatResponses) {
-    if (
-      message.thinking !== undefined &&
-      Math.random() < THINKING_SAMPLE_RATE
-    ) {
-      await Bun.write(Bun.stdout, '.');
+    if (message.thinking !== undefined) {
+      sampleSize -= THINKING_SAMPLE_RATE;
+      if (sampleSize <= 0) {
+        sampleSize = 1;
+        await Bun.write(Bun.stdout, '.');
+      }
     }
 
-    move += message.content;
+    response += message.content;
 
     if (done) {
       await Bun.write(
@@ -77,7 +81,7 @@ while (!chess.isGameOver()) {
   }
 
   // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
-  chess.move(JSON.parse(move).move);
+  chess.move(JSON.parse(response).san);
 
   const ascii: string = chess.ascii();
   console.log(`${ascii}\n`);
